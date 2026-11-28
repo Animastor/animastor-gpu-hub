@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed (worker bundle 3.0.0 — artifacts repin, ORCHESTRATION_V2 §12 step 6)
+
+- `artifacts.lock.json`: worker `0d979ff` (branch `chore/remove-protocol-v2`; bundle
+  **3.0.0**, protocol 3 only, 8 files — `job-protocol-v2.cjs` removed), backend
+  `8ee3b8c` (branch `chore/remove-protocol-v2`: the three install manifests no longer
+  list `job-protocol-v2.cjs` in `worker_bundle.files`; installer-src 0.2.11 and
+  workflows byte-identical to the previous pin `045328c`). Without the manifest change
+  a fresh install of bundle 3.0.0 fails the installer's presence check. Re-pin to the
+  merge commits after both branches are merged into `main`.
+
 ### Changed (release workflow — existing image_tag is refused)
 
 - `ghcr-release.yml` fails when `image_tag` already exists in GHCR, before the
