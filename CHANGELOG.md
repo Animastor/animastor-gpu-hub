@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+### Removed (v0.4.0 — Job Protocol v2; ORCHESTRATION_V2 §12, legacy removal step 6) — BREAKING
+
+The next release tag must be **v0.4.0** (removed endpoints; 0.x → minor bump).
+
+- Routes: `POST /task`, `GET /task/next`, `POST /task/result`, `POST /task/error`,
+  `POST /beacon`, `DELETE /queue/clear` → now `404` (express default; no Redis access,
+  no backend call). Route freeze: 17 → 11 routes.
+- Redis families no longer read or written: `queue:*` (incl. `:ws:` / `:policy:`),
+  `processing`, `processing-claimed`, `running`, `dead-letter`, `job:*`, `result:*`,
+  `error:*`, `stale-dispatch-signal:*`; the 10 s heartbeat/timeout/orphan sweep, the
+  result ACK and stale-dispatch logic, the hub → backend `POST /gpu/task/result` /
+  `/gpu/task/error` forwarding with its `animastor:error:*` fallback.
+- `@animastor/contracts` dependency and `PROTOCOL_VERSION` export; config
+  `GPU_HUB_ALLOW_OPEN` (only gated `/task` and `/queue/clear`), `ORPHAN_GRACE_MS`,
+  `MAX_ORPHAN_REQUEUES` and the exported constants `PROCESSING_CLAIMED_KEY`,
+  `DEAD_LETTER_KEY`, `ORPHAN_GRACE_MS`, `MAX_ORPHAN_REQUEUES`.
+
+### Changed (v0.4.0)
+
+- `POST /v3/beacon` now also writes the GPU registry `animastor:gpu-hub:workers`
+  (only the removed v2 `/beacon` wrote it); a 10 s interval prunes entries older than
+  `GPU_TIMEOUT_MS` (log `[GPU] worker offline: …`).
+- `GET /health` → `{gpus}` only (the `queues` / `workspace_queues` / `running` fields
+  described protocol-2 state).
+- `BACKEND_URL` is still required at start but no longer used (follow-up: drop it —
+  owner decision of v0.3.5 to revisit).
+- CI and release smokes: the removed routes must answer `404`, `/v3/*` without a
+  credential `401`; the in-container contracts parity step is gone.
+
+Tests: `result-ack`, `stale-dispatch-409`, `task-error-forward` removed (protocol 2
+only); `v3-relay` — the v2 beacon merge and `/queue/clear` cases replaced by guards
+(removed routes → 404 with zero Redis access, `/health`, registry write + prune, no v2
+families in the source); `access-log` — v2 path replaced by `/v3/task/next`, + a 404
+case; `run-all` — contracts/parity group replaced by the «protocol 2 removed» group.
+`npm test`: 46 passed / 0 failed (v3-relay 16/16, access-log 7/7, v3-logs 8/8).
+
 ### Changed (worker bundle 3.0.0 — artifacts repin, ORCHESTRATION_V2 §12 step 6)
 
 - `artifacts.lock.json`: worker `0d979ff` (branch `chore/remove-protocol-v2`; bundle

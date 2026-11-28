@@ -2,8 +2,8 @@
 #
 # This workflow proves the standalone repo is self-verifying:
 #   job 1  package   — npm ci + standalone suite (19 checks) + npm pack --dry-run
-#   job 2  docker    — image build + isolated smoke (health, auth planes,
-#                      protocol gates, artifact 404 tokens) + protocol parity
+#   job 2  docker    — image build + isolated smoke (health, removed protocol-2
+#                      routes → 404, v3 credential gate, artifact 404 tokens)
 #
 # Publishing (npm / GHCR) is deliberately NOT wired here. It is a separate,
 # explicit decision recorded in the monorepo audit docs
@@ -31,19 +31,18 @@ jobs:
         with:
           node-version: 20
 
-      - name: npm ci (registry resolution of @animastor/contracts)
+      - name: npm ci
         run: npm ci
 
       - name: standalone suite (package smoke, dependency isolation,
-              canonical contracts, protocol parity, 14-route freeze,
-              Redis ownership)
+              11-route freeze, protocol-2 removal guard, Redis ownership)
         run: node tests/run-all.cjs
 
       - name: npm pack --dry-run (frozen 9-file surface)
         run: npm pack --dry-run
 
   docker:
-    name: docker build + smoke + protocol parity
+    name: docker build + smoke
     runs-on: ubuntu-latest
     needs: package
     steps:
@@ -73,19 +72,21 @@ jobs:
             http://hub-ci:5000/health | grep -q '"gpus":' \
             || fail "health"
 
-          # 2. API key planes (fail-closed)
-          CODE=$(docker run --rm --network hub-ci curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
-            -X POST http://hub-ci:5000/task -H 'Content-Type: application/json' -d '{}')
-          [ "$CODE" = "401" ] || fail "no-key /task expected 401, got $CODE"
-          CODE=$(docker run --rm --network hub-ci curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
-            -X POST http://hub-ci:5000/task -H 'Content-Type: application/json' -H 'x-api-key: wrong' -d '{}')
-          [ "$CODE" = "401" ] || fail "bad-key /task expected 401, got $CODE"
+          # 2. protocol 2 removed (v0.4.0): the old routes answer 404, with or without a key
+          for R in "POST /task" "GET /task/next?worker=w&type=image" "POST /task/result" "POST /task/error" "POST /beacon" "DELETE /queue/clear?book_id=b"; do
+            M="${R%% *}"; P="${R#* }"
+            CODE=$(docker run --rm --network hub-ci curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
+              -X "$M" "http://hub-ci:5000$P" -H 'Content-Type: application/json' -H 'x-api-key: ci-test-key' -d '{}')
+            [ "$CODE" = "404" ] || fail "removed route $R expected 404, got $CODE"
+          done
 
-          # 3. protocol gate (v1 envelope → 409 protocol_version_mismatch)
-          BODY=$(docker run --rm --network hub-ci curlimages/curl:8.8.0 -s \
-            -X POST http://hub-ci:5000/task -H 'Content-Type: application/json' -H 'x-api-key: ci-test-key' \
-            -d '{"protocol_version":1}')
-          echo "$BODY" | grep -q 'protocol_version_mismatch' || fail "protocol gate, got: $BODY"
+          # 3. protocol 3 worker endpoints are credential-gated (fail closed)
+          CODE=$(docker run --rm --network hub-ci curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
+            "http://hub-ci:5000/v3/task/next?type=image")
+          [ "$CODE" = "401" ] || fail "unauth /v3/task/next expected 401, got $CODE"
+          CODE=$(docker run --rm --network hub-ci curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
+            -X POST http://hub-ci:5000/v3/beacon -H 'Content-Type: application/json' -d '{}')
+          [ "$CODE" = "401" ] || fail "unauth /v3/beacon expected 401, got $CODE"
 
           # 4. artifact routes without mounts → frozen 404 tokens
           TOKEN=$(docker run --rm --network hub-ci curlimages/curl:8.8.0 -s \
@@ -97,17 +98,6 @@ jobs:
           CODE=$(docker run --rm --network hub-ci curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
             http://hub-ci:5000/workflow/does-not-exist)
           [ "$CODE" = "404" ] || fail "workflow 404, got $CODE"
-
-          # 5. unauth worker endpoints
-          CODE=$(docker run --rm --network hub-ci curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
-            "http://hub-ci:5000/task/next?worker=w&type=image")
-          [ "$CODE" = "401" ] || fail "unauth /task/next expected 401, got $CODE"
-
-      - name: Protocol parity inside the container (PROTOCOL_VERSION === 2)
-        run: |
-          V=$(docker exec hub-ci node -e "console.log(require('@animastor/contracts').jobProtocolV2.PROTOCOL_VERSION)")
-          [ "$V" = "2" ] || { echo "PARITY FAIL: container PROTOCOL_VERSION=$V" >&2; exit 1; }
-          echo "container PROTOCOL_VERSION=$V — parity OK"
 
       - name: Teardown
         if: always()

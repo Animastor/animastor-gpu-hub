@@ -213,20 +213,18 @@ jobs:
             http://ghcr-smoke-hub:5000/health | grep -q '"gpus":' \
             || fail "health"
 
-          # 2. API key planes (fail-closed)
+          # 2. protocol 2 removed (v0.4.0): POST /task and GET /task/next answer 404
           CODE=$(docker run --rm --network ghcr-smoke curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
-            -X POST http://ghcr-smoke-hub:5000/task -H 'Content-Type: application/json' -d '{}')
-          [ "$CODE" = "401" ] || fail "no-key /task expected 401, got $CODE"
+            -X POST http://ghcr-smoke-hub:5000/task -H 'Content-Type: application/json' -H 'x-api-key: release-test-key' -d '{}')
+          [ "$CODE" = "404" ] || fail "removed POST /task expected 404, got $CODE"
+          CODE=$(docker run --rm --network ghcr-smoke curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
+            "http://ghcr-smoke-hub:5000/task/next?worker=w&type=image")
+          [ "$CODE" = "404" ] || fail "removed GET /task/next expected 404, got $CODE"
 
-          # 3. protocol gate (v1 envelope → 409)
-          BODY=$(docker run --rm --network ghcr-smoke curlimages/curl:8.8.0 -s \
-            -X POST http://ghcr-smoke-hub:5000/task -H 'Content-Type: application/json' -H 'x-api-key: release-test-key' \
-            -d '{"protocol_version":1}')
-          echo "$BODY" | grep -q 'protocol_version_mismatch' || fail "protocol gate"
-
-          # 4. protocol parity
-          V=$(docker exec ghcr-smoke-hub node -e "console.log(require('@animastor/contracts').jobProtocolV2.PROTOCOL_VERSION)")
-          [ "$V" = "2" ] || fail "parity: PROTOCOL_VERSION=$V"
+          # 3. protocol 3 worker endpoint is credential-gated (fail closed)
+          CODE=$(docker run --rm --network ghcr-smoke curlimages/curl:8.8.0 -s -o /dev/null -w '%{http_code}' \
+            "http://ghcr-smoke-hub:5000/v3/task/next?type=image")
+          [ "$CODE" = "401" ] || fail "unauth /v3/task/next expected 401, got $CODE"
 
           # 5. baked resolution path (no mounts in this container)
           LOGS=$(docker logs ghcr-smoke-hub 2>&1)

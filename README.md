@@ -1,8 +1,8 @@
 # @animastor/gpu-hub
 
-GPU Hub — standalone HTTP orchestration boundary between the Animastor backend and GPU workers. It owns the Redis-backed task queues, dispatches GPU jobs, relays results/errors back to the backend, and serves worker onboarding artifacts (bootstrap installer, worker bundle, workflows).
+GPU Hub — standalone HTTP relay between GPU workers and the Animastor backend gen core (protocol 3), plus worker onboarding artifacts (bootstrap installer, worker bundle, workflows). The hub keeps no task state: no queues, no running records, no result copies, no retries.
 
-Job Protocol v2 is consumed from the canonical [`@animastor/contracts`](https://www.npmjs.com/package/@animastor/contracts) package — the hub carries no local protocol copy.
+**Job Protocol v2 was removed in v0.4.0** (ORCHESTRATION_V2 §12, legacy removal step 6): `POST /task`, `GET /task/next`, `POST /task/result`, `POST /task/error`, `POST /beacon`, `DELETE /queue/clear` answer `404`; the `@animastor/contracts` dependency and the hub → backend `/gpu/task/*` callbacks are gone. Workers need bundle ≥ 2.4.0 (protocol 3); the served bundle is 3.0.0 (protocol 3 only).
 
 ## Standalone run
 
@@ -11,14 +11,12 @@ npm ci
 npm start          # node server.js
 ```
 
-`@animastor/contracts` resolves from npm registry as a regular dependency. No special setup required.
-
 Tests:
 
 ```bash
 npm test           # zero-dependency suite: package smoke, import isolation,
-                   # canonical contracts import, protocol parity, route freeze,
-                   # Redis ownership
+                   # protocol-2 removal guard, 11-route freeze, Redis ownership,
+                   # artifact resolution, bootstrap, v3 relay / logs, access log
 ```
 
 ## Required env
@@ -27,11 +25,11 @@ npm test           # zero-dependency suite: package smoke, import isolation,
 |---|---|---|
 | `PORT` | `5000` | HTTP listen port |
 | `REDIS_URL` | — **required** | Redis connection. Unset → one `[FATAL]` line, exit 1 (no default host since v0.3.5) |
-| `BACKEND_URL` | — **required** | Backend base URL for result/error callbacks. Unset → `[FATAL]`, exit 1 (no default host since v0.3.5) |
+| `BACKEND_URL` | — **required** | Still required at start (v0.3.5 owner decision) but **unused since v0.4.0** — the result/error callbacks went with protocol 2. Candidate for removal |
 | `BACKEND_INTERNAL_URL` | — (empty) | Protocol 3 relay target inside the docker network (e.g. `http://animastor-backend:3000`). Empty → `/v3/*` answer `503 v3_not_configured` |
-| `GPU_HUB_API_KEY` | — (empty) | Shared API key for backend → hub calls (`/task`, `/queue/clear`). Empty = no auth (dev only) |
-| `GPU_TIMEOUT_MS` / `GPU_TIMEOUT` | `600000` | GPU task hard timeout (ms) |
-| `SHARE_FEATURES_ENABLED` | `0` | Worker-sharing V1 kill-switch (default OFF) |
+| `GPU_HUB_API_KEY` | — (empty) | Key the hub sends to the backend on the relay (`x-api-key`). Empty → `/v3/*` answer `503 hub_api_key_not_configured` |
+| `GPU_TIMEOUT_MS` / `GPU_TIMEOUT` | `600000` | A GPU registry entry without a beacon for this long is pruned (worker offline) |
+| `SHARE_FEATURES_ENABLED` | `0` | Worker-sharing V1 kill-switch (default OFF): `share_policy` marker in the heartbeat |
 
 ## Exposed port
 
@@ -39,41 +37,34 @@ npm test           # zero-dependency suite: package smoke, import isolation,
 
 ## HTTP contract
 
-Frozen route set (16 routes — see `docs/architecture/GPU_HUB_CONTRACT.md` §3):
+Frozen route set (11 routes, guarded by the route-freeze test):
 
-- `POST /beacon` — worker heartbeat. Both beacon flavours share the key `animastor:worker:heartbeat:{type}:{id}` (EX 30): when a v3 record younger than the TTL is already there, the v2 write keeps its `protocol_version: 3` and `current_job_id` instead of overwriting the whole record (see the v3 beacon below).
-- `POST /task` — backend submits a GPU job (API key)
-- `GET /task/next` — worker claims next job (worker credential)
-- `POST /task/result` — worker posts result → backend callback
-- `POST /task/error` — worker reports failure → backend callback
-- `DELETE /queue/clear` — backend clears queues (API key); scoped only — `book_id`, `dispatch_id` or `workspace_id` is required, without one → `400 scope_required` (the full clear is removed)
 - `GET /worker-source` — deprecated legacy `worker.cjs` (backward compat)
 - `GET /worker-bundle`, `GET /worker-bundle/sha256` — worker runtime bundle
 - `GET /workflow/:id` — baseline workflow by allowlisted id
 - `GET /installer`, `GET /installer/bundle`, `GET /installer/sha256` — private worker onboarding installer
-- `GET /health` — queue depths
+- `GET /health` — `{gpus}` (size of the GPU registry)
 
 Protocol 3 relay (ORCHESTRATION_V2 §8, no task state in the hub):
 
 - `GET /v3/task/next?type=…` — worker credential → `POST {BACKEND_INTERNAL_URL}/internal/gen/claim {worker_id, worker_type}` (x-api-key); the backend answer is returned as is (`{task}` / `{task:null}`). Relay timeout 10 s, no retries; backend unreachable → `503 backend_unavailable`; backend rejects the hub key → `502`.
-- `POST /v3/beacon` — worker credential → `POST /internal/gen/beacon {worker_id, current_job_id}` → `{cancel:[…]}`. The hub also refreshes its own heartbeat key (UI / legacy counts), nothing else. That record owns `protocol_version: 3` + `current_job_id`; a v2 `/beacon` tick on the same key merges them instead of dropping them.
+- `POST /v3/beacon` — worker credential → `POST /internal/gen/beacon {worker_id, current_job_id}` → `{cancel:[…]}`. The hub also refreshes its heartbeat key `animastor:worker:heartbeat:{type}:{id}` (EX 30, `protocol_version: 3`, `current_job_id`) and the GPU registry entry.
+- `POST /v3/logs` — worker credential, gzip body ≤ 128 KiB → `POST /internal/workers/{worker_id}/logs`; nothing stored in the hub.
 
-On the v3 path the hub writes nothing to Redis except that heartbeat key. Results (`PUT upload_url`) and errors (`POST error_url`) go from the worker straight to the backend.
-
-Additions/removals are guarded by tests (route freeze).
+Results (`PUT upload_url`) and errors (`POST error_url`) go from the worker straight to the backend.
 
 ## Redis dependency
 
-Hub connects to a single Redis instance (`REDIS_URL`). Hub-owned keyspace: `animastor:gpu-hub:workers`, queue/running/heartbeat/dead-letter families (constants frozen, ownership guarded). The backend-owned `animastor:worker-auth` mirror is **read-only** for the hub — the hub never writes it (frozen debt, guarded).
+Hub connects to a single Redis instance (`REDIS_URL`). Hub-owned keys: `animastor:gpu-hub:workers` (GPU registry, `/health`) and `animastor:worker:heartbeat:{type}:{id}` — both written only by `/v3/beacon`. The backend-owned `animastor:worker-auth` mirror is **read-only** for the hub — the hub never writes it (guarded). The protocol-2 families (`queue:*` incl. `:ws:`/`:policy:`, `processing`, `processing-claimed`, `running`, `dead-letter`, `job:*`, `result:*`, `error:*`, `stale-dispatch-signal:*`) are no longer read or written.
 
 ## Backend callback
 
-For `POST /task/result` and `POST /task/error` the hub POSTs the Job Protocol v2 envelope to `BACKEND_URL` (callback URL supplied by the backend at dispatch). Hub → backend is HTTP only.
+None since v0.4.0. The hub only forwards the worker's `/v3/*` calls to `BACKEND_INTERNAL_URL` (synchronous relay, no retries).
 
-## Job Protocol v2 dependency
+## Job Protocol v2 (removed)
 
-`@animastor/contracts` is the single canonical implementation of Job Protocol v2 (`PROTOCOL_VERSION` import). The hub must never carry a local protocol literal — guarded by tests on both sides (hub + monorepo architecture guards).
+Removed in v0.4.0 together with the `@animastor/contracts` dependency; guarded by `tests/run-all.cjs` («protocol 2 removed») and `tests/v3-relay.cjs` (removed routes → 404, no Redis access).
 
 ## Security warning
 
-The hub exposes worker onboarding artifacts, queue introspection and (without `GPU_HUB_API_KEY`) task submission. **Do not expose the hub directly to the internet.** In production it is reachable only through the internal docker network and the authenticated nginx `/gpu/` proxy prefix. Running it publicly without an API key and reverse proxy is unsafe.
+The hub exposes worker onboarding artifacts and the worker-credential-gated `/v3/*` relay. **Do not expose the hub directly to the internet.** In production it is reachable only through the internal docker network and the authenticated nginx `/gpu/` proxy prefix. Running it publicly without an API key and reverse proxy is unsafe.

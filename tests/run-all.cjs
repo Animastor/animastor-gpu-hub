@@ -13,10 +13,11 @@
  * Check groups (Phase 10D):
  *   1. package smoke       — package identity + runtime modules load
  *   2. dependency isolation— no monorepo imports; frozen npm specifier set
- *   3. canonical contracts — protocol consumed from @animastor/contracts,
- *                            no local literal
- *   4. protocol parity     — hub vs worker vs contracts PROTOCOL_VERSION
- *   5. route freeze        — EXACT frozen 17-route HTTP surface (14 v2 + 3 v3)
+ *   3. protocol 2 removed  — no @animastor/contracts, no PROTOCOL_VERSION,
+ *                            no protocol-2 Redis families (v0.4.0)
+ *   4. (merged into 3)
+ *   5. route freeze        — EXACT frozen 11-route HTTP surface (8 artifact/
+ *                            health + 3 v3); removed v2 routes must stay gone
  *   6. Redis ownership     — hub-owned constants frozen; backend-owned
  *                            animastor:worker-auth never written by the hub
  *   7. artifact resolution — env overrides reach config, live mount beats
@@ -24,14 +25,9 @@
  *                            public hub origin — canonical animastor.org
  *                            fallback, no stale .in literal
  *   8. bootstrap launcher  — piped execution, TTY, embedded context
- *   9. result ACK          — /task/result drops animastor:result:* on a
- *                            final backend ACK (tests/result-ack.cjs);
- *                            /task/error forwards the optional error_class /
- *                            comfy_status (tests/task-error-forward.cjs);
- *                            409 detail + stale-dispatch signal, idle
- *                            heartbeat (tests/stale-dispatch-409.cjs);
- *                            protocol 3 relay + scoped-only /queue/clear
- *                            (tests/v3-relay.cjs)
+ *   9. behavioural         — access log (tests/access-log.cjs), protocol 3
+ *                            relay + removed v2 routes → 404 (tests/v3-relay.cjs),
+ *                            fresh worker logs (tests/v3-logs.cjs)
  */
 
 const fs = require('fs');
@@ -115,7 +111,7 @@ check('runtime modules load and expose the hub factory', () => {
   const hub = require(path.join(PKG_ROOT, 'gpu-hub.js'));
   assert(typeof hub.buildHubApp === 'function', 'buildHubApp missing');
   assert(typeof hub.parseWorkerToken === 'function', 'parseWorkerToken missing');
-  assert(typeof hub.PROTOCOL_VERSION === 'number', 'PROTOCOL_VERSION missing');
+  assert(!('PROTOCOL_VERSION' in hub), 'PROTOCOL_VERSION (Job Protocol v2) must be gone (v0.4.0)');
 });
 
 check('buildHubApp factory constructs with a stub Redis (no eager connections)', () => {
@@ -141,8 +137,8 @@ check('runtime files never require monorepo code (backend/worker/frontend/parent
   assert(offenders.length === 0, `monorepo requires in: ${offenders.join(', ')}`);
 });
 
-check('bare requires stay on the frozen npm specifier set + @animastor/contracts', () => {
-  const allowed = new Set(['express', 'cors', 'crypto', 'fs', 'path', 'ioredis', 'zlib', 'http', 'https', 'url', '@animastor/contracts']);
+check('bare requires stay on the frozen npm specifier set', () => {
+  const allowed = new Set(['express', 'cors', 'crypto', 'fs', 'path', 'ioredis', 'zlib', 'http', 'https', 'url']);
   const offenders = [];
   for (const file of RUNTIME_FILES) {
     const src = readSource(path.join(PKG_ROOT, file));
@@ -155,8 +151,8 @@ check('bare requires stay on the frozen npm specifier set + @animastor/contracts
 
 check('package.json declares exactly the frozen dependency set', () => {
   const pkg = readPkg();
-  assert(JSON.stringify(Object.keys(pkg.dependencies || {}).sort()) === JSON.stringify(['@animastor/contracts', 'cors', 'express', 'ioredis']), 'unexpected dependencies');
-  assert(!pkg.optionalDependencies, 'optionalDependencies removed — contracts is now a regular dependency');
+  assert(JSON.stringify(Object.keys(pkg.dependencies || {}).sort()) === JSON.stringify(['cors', 'express', 'ioredis']), 'unexpected dependencies (v0.4.0: @animastor/contracts dropped with protocol 2)');
+  assert(!pkg.optionalDependencies, 'no optionalDependencies');
   assert(!pkg.devDependencies, 'devDependencies appeared — keep the package runtime-only');
 });
 
@@ -169,48 +165,44 @@ check('hub sources stay pg/postgres-free', () => {
   assert(offenders.length === 0, `pg requires in: ${offenders.join(', ')}`);
 });
 
-// ── 3. canonical contracts import ────────────────────────────────────────
+// ── 3. protocol 2 removed (v0.4.0) ───────────────────────────────────────
 
-console.log('\n[3/9] canonical contracts import');
+console.log('\n[3/9] protocol 2 removed');
 
-check('gpu-hub.js consumes @animastor/contracts (the single protocol source)', () => {
-  const src = readSource(path.join(PKG_ROOT, 'gpu-hub.js'));
-  assert(src.includes("require('@animastor/contracts')"), 'canonical import seam missing');
+function codeOnly(src) {
+  // the header / comments document what was removed — check the code only
+  return src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+}
+
+check('gpu-hub.js no longer imports @animastor/contracts (Job Protocol v2)', () => {
+  const src = codeOnly(readSource(path.join(PKG_ROOT, 'gpu-hub.js')));
+  assert(!src.includes('@animastor/contracts'), 'contracts import still present');
+  assert(!/PROTOCOL_VERSION/.test(src), 'PROTOCOL_VERSION still referenced');
 });
 
-check('hub carries NO local PROTOCOL_VERSION literal', () => {
-  const src = readSource(path.join(PKG_ROOT, 'gpu-hub.js'));
-  const literals = [...src.matchAll(/PROTOCOL_VERSION\s*=\s*(\d+)/g)].map((m) => Number(m[1]));
-  assert(literals.length === 0, `local protocol literal(s) found: ${literals.join(', ')}`);
-});
-
-check('@animastor/contracts resolves inside the package tree (registry or provided node_modules)', () => {
-  const resolved = require.resolve('@animastor/contracts', { paths: [PKG_ROOT] });
-  assert(resolved.includes('@animastor/contracts'), `unexpected resolution: ${resolved}`);
-});
-
-// ── 4. protocol parity ───────────────────────────────────────────────────
-
-console.log('\n[4/9] protocol parity');
-
-check('hub PROTOCOL_VERSION equals the canonical @animastor/contracts value', () => {
-  const hub = require(path.join(PKG_ROOT, 'gpu-hub.js'));
-  const canonicalPkg = require(require.resolve('@animastor/contracts', { paths: [PKG_ROOT] }));
-  const canonical = canonicalPkg.jobProtocolV2 || canonicalPkg;
-  assert(hub.PROTOCOL_VERSION === canonical.PROTOCOL_VERSION, `hub=${hub.PROTOCOL_VERSION} canonical=${canonical.PROTOCOL_VERSION}`);
+check('no protocol-2 Redis family or backend /gpu/task/* callback in runtime code', () => {
+  const offenders = [];
+  for (const file of RUNTIME_FILES) {
+    const src = codeOnly(readSource(path.join(PKG_ROOT, file)));
+    for (const needle of ['animastor:queue:', 'animastor:processing', 'animastor:running', 'animastor:dead-letter',
+      'animastor:job:', 'animastor:result:', 'animastor:error:', 'stale-dispatch-signal', '/gpu/task/']) {
+      if (src.includes(needle)) offenders.push(`${file}: ${needle}`);
+    }
+  }
+  assert(offenders.length === 0, `protocol-2 leftovers: ${offenders.join(', ')}`);
 });
 
 // ── 5. route freeze ──────────────────────────────────────────────────────
 
 console.log('\n[5/9] route freeze');
 
-check('route surface is EXACTLY the frozen 17-route set (additions and removals both fail)', () => {
+check('route surface is EXACTLY the frozen 11-route set (additions and removals both fail)', () => {
+  // v0.4.0: POST /task, GET /task/next, POST /task/result, POST /task/error,
+  // POST /beacon, DELETE /queue/clear removed with protocol 2.
   const FROZEN_ROUTES = [
-    'POST /beacon', 'POST /task', 'GET /task/next', 'POST /task/result',
-    'POST /task/error', 'GET /worker-source', 'GET /worker-bundle',
+    'GET /worker-source', 'GET /worker-bundle',
     'GET /worker-bundle/sha256', 'GET /workflow/:id', 'GET /installer',
     'GET /installer/bundle', 'GET /installer/sha256', 'GET /health',
-    'DELETE /queue/clear',
     // protocol 3 relay (ORCHESTRATION_V2 §8) — stateless, backend-forwarding
     'GET /v3/task/next', 'POST /v3/beacon',
     // fresh worker logs (§8.5) — stateless, backend-forwarding
@@ -237,7 +229,7 @@ console.log('\n[6/9] Redis ownership');
 
 check('hub-owned key constants keep their frozen values', () => {
   const src = readSource(path.join(PKG_ROOT, 'gpu-hub.js'));
-  for (const key of ['animastor:gpu-hub:workers', 'animastor:processing-claimed', 'animastor:dead-letter']) {
+  for (const key of ['animastor:gpu-hub:workers']) {
     assert(src.includes(`'${key}'`), `frozen key constant missing: ${key}`);
   }
 });
@@ -452,25 +444,7 @@ check('GET /installer embeds the hub version and the served worker bundle versio
 
 // ── 9. result ACK (behavioural, separate async process) ──────────────────
 
-console.log('\n[9/9] result ACK — fallback key lifecycle');
-
-check('/task/result removes animastor:result:* on a final backend ACK, keeps it otherwise (tests/result-ack.cjs)', () => {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'result-ack.cjs')], { encoding: 'utf8', timeout: 60000, env: process.env });
-  process.stdout.write(String(r.stdout || '').split('\n').map((l) => l && `      ${l}`).join('\n'));
-  assert(r.status === 0, `result-ack.cjs exit ${r.status}: ${String(r.stderr || '').slice(0, 400)}`);
-});
-
-check('/task/error forwards optional error_class / comfy_status to the backend (tests/task-error-forward.cjs)', () => {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'task-error-forward.cjs')], { encoding: 'utf8', timeout: 60000, env: process.env });
-  process.stdout.write(String(r.stdout || '').split('\n').map((l) => l && `      ${l}`).join('\n'));
-  assert(r.status === 0, `task-error-forward.cjs exit ${r.status}: ${String(r.stderr || '').slice(0, 400)}`);
-});
-
-check('409 detail + one backend signal for a lost claim; idle /beacon heartbeat (tests/stale-dispatch-409.cjs)', () => {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'stale-dispatch-409.cjs')], { encoding: 'utf8', timeout: 60000, env: process.env });
-  process.stdout.write(String(r.stdout || '').split('\n').map((l) => l && `      ${l}`).join('\n'));
-  assert(r.status === 0, `stale-dispatch-409.cjs exit ${r.status}: ${String(r.stderr || '').slice(0, 400)}`);
-});
+console.log('\n[9/9] behavioural — access log, v3 relay, v3 logs');
 
 check('access log (v0.3.3): method/path/status/worker/ms per request, no secrets; idle polls folded into a summary (tests/access-log.cjs)', () => {
   const r = spawnSync(process.execPath, [path.join(__dirname, 'access-log.cjs')], { encoding: 'utf8', timeout: 60000, env: process.env });
@@ -478,7 +452,7 @@ check('access log (v0.3.3): method/path/status/worker/ms per request, no secrets
   assert(r.status === 0, `access-log.cjs exit ${r.status}: ${String(r.stderr || '').slice(0, 400)}`);
 });
 
-check('protocol 3 relay: next/beacon forwarded, 503 without BACKEND_INTERNAL_URL / backend down, no Redis state; /queue/clear without scope → 400 (tests/v3-relay.cjs)', () => {
+check('protocol 3 relay: next/beacon forwarded, 503 without BACKEND_INTERNAL_URL / backend down, only heartbeat + registry written; removed v2 routes → 404 (tests/v3-relay.cjs)', () => {
   const r = spawnSync(process.execPath, [path.join(__dirname, 'v3-relay.cjs')], { encoding: 'utf8', timeout: 60000, env: process.env });
   process.stdout.write(String(r.stdout || '').split('\n').filter((l) => !l.startsWith('[ARTIFACTS]')).map((l) => l && `      ${l}`).join('\n'));
   assert(r.status === 0, `v3-relay.cjs exit ${r.status}: ${String(r.stderr || '').slice(0, 400)}`);
