@@ -2,26 +2,30 @@
 'use strict';
 
 /**
- * Protocol 3 relay (ORCHESTRATION_V2 ADR §8, invariant I6) + scoped-only
- * DELETE /queue/clear (I7). Behavioural, in-process: real express app from
+ * Protocol 3 relay (ORCHESTRATION_V2 ADR §8, invariant I6) + the protocol-2
+ * removal guard (v0.4.0, §12 step 6). Behavioural, in-process: real express app from
  * buildHubApp, recording in-memory Redis, mocked backend (stub fetch and one
  * real refused connection). Exit 0 = all passed.
  *
  *  - GET /v3/task/next → POST {BACKEND_INTERNAL_URL}/internal/gen/claim
  *    {worker_id, worker_type} with x-api-key; the backend answer goes back as is;
  *  - POST /v3/beacon → POST /internal/gen/beacon {worker_id, current_job_id};
- *    {cancel:[…]} back to the worker; the hub refreshes ONLY its own heartbeat key;
+ *    {cancel:[…]} back to the worker; the hub refreshes ONLY its own heartbeat
+ *    key and the GPU registry (gpu-hub:workers, /health);
  *  - no BACKEND_INTERNAL_URL → 503 v3_not_configured; backend down / timeout → 503
  *    backend_unavailable, exactly one attempt (no retries of its own);
- *  - the v3 path writes NOTHING to Redis except that heartbeat key;
- *  - DELETE /queue/clear without parameters → 400 before touching Redis.
+ *  - the v3 path writes NOTHING to Redis except those two keys;
+ *  - the removed protocol-2 routes (POST /task, GET /task/next, POST
+ *    /task/result, POST /task/error, POST /beacon, DELETE /queue/clear) → 404
+ *    with zero Redis access and no backend call; the source carries none of the
+ *    protocol-2 Redis families.
  */
 
 const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
 
-const { buildHubApp, WORKER_AUTH_MIRROR_KEY, PROTOCOL_VERSION } = require(path.join(__dirname, '..', 'gpu-hub.js'));
+const { buildHubApp, WORKER_AUTH_MIRROR_KEY } = require(path.join(__dirname, '..', 'gpu-hub.js'));
 
 const WORKER_ID = '11111111-2222-4333-8444-555555555555';
 const SECRET = Buffer.from('test-secret-not-real');
@@ -44,6 +48,7 @@ function recordingRedis() {
     async hget(k, f) { const m = hashes.get(k); return m && m.has(f) ? m.get(f) : null; },
     async hset(k, f, v) { h(k).set(f, v); return 1; },
     async hdel(k, f) { const m = hashes.get(k); return m && m.delete(f) ? 1 : 0; },
+    async hgetall(k) { const m = hashes.get(k); return m ? Object.fromEntries(m) : {}; },
     async scan() { return ['0', []]; },
     async hscan() { return ['0', []]; },
     async lrange() { return []; },
@@ -114,6 +119,8 @@ const TASK = {
   job_id: '7c0d9a3e-1111-4222-8333-444455556666', attempt: 1, kind: 'audio_chunk', params: { '3': { class_type: 'SaveAudio', inputs: { b: 2, a: 1 } } },
   timeout_ms: 600000, upload_token: 'v1.1.sig', upload_url: 'https://animastor.org/internal/gen/jobs/x/result?attempt=1', protocol_version: 3,
 };
+
+const HB_KEY = `animastor:worker:heartbeat:audio:${WORKER_ID}`;
 
 const cases = [];
 const test = (name, fn) => cases.push({ name, fn });
@@ -218,111 +225,105 @@ test('backend 503 (orch v2 disabled) / 403 pass through as is; backend 401 (hub 
   }
 });
 
-test('/v3/beacon relays {worker_id, current_job_id} → {cancel} back; writes ONLY the hub heartbeat key (EX 30)', async () => {
+test('/v3/beacon relays {worker_id, current_job_id} → {cancel} back; writes ONLY the hub heartbeat key (EX 30) + GPU registry', async () => {
   const b = backendStub(async () => jsonResponse(200, { cancel: ['job-x'] }));
   const s = setup({ fetchImpl: b.fetchImpl });
-  const r = await call(s.app, 'POST', '/v3/beacon', { body: { gpu: 'RTX', vram: '24GB', version: '2.4.0', current_job_id: 'job-x', worker_id: 'spoofed' } });
+  const r = await call(s.app, 'POST', '/v3/beacon', { body: { gpu: 'RTX', vram: '24GB', version: '3.0.0', current_job_id: 'job-x', worker_id: 'spoofed' } });
   assert.strictEqual(r.status, 200);
   assert.deepStrictEqual(r.json, { cancel: ['job-x'] });
   assert.strictEqual(b.posts.length, 1);
   assert.strictEqual(b.posts[0].url, 'http://backend-internal.test:3000/internal/gen/beacon');
   assert.deepStrictEqual(b.posts[0].body, { worker_id: WORKER_ID, current_job_id: 'job-x' }, 'identity from the token, never from the body');
   const w = s.writes();
-  assert.strictEqual(w.length, 1, `exactly one Redis write, got ${JSON.stringify(w.map((c) => c.op + ' ' + c.args[0]))}`);
-  assert.strictEqual(w[0].op, 'set');
-  assert.strictEqual(w[0].args[0], `animastor:worker:heartbeat:audio:${WORKER_ID}`);
-  assert.deepStrictEqual(w[0].args.slice(2), ['EX', 30]);
-  const hb = JSON.parse(w[0].args[1]);
+  const keys = [...new Set(w.map((c) => c.args[0]))].sort();
+  assert.deepStrictEqual(keys, ['animastor:gpu-hub:workers', `animastor:worker:heartbeat:audio:${WORKER_ID}`],
+    `only the heartbeat key + GPU registry are written, got ${JSON.stringify(w.map((c) => c.op + ' ' + c.args[0]))}`);
+  const hbw = w.filter((c) => c.args[0] === HB_KEY);
+  assert.strictEqual(hbw.length, 1);
+  assert.strictEqual(hbw[0].op, 'set');
+  assert.deepStrictEqual(hbw[0].args.slice(2), ['EX', 30]);
+  const hb = JSON.parse(hbw[0].args[1]);
   assert.strictEqual(hb.current_job_id, 'job-x');
-  assert.strictEqual(hb.version, '2.4.0');
+  assert.strictEqual(hb.version, '3.0.0');
   assert.strictEqual(hb.mode, 'private');
-  // the v2 registry (gpu-hub:workers) is not touched — the v2 pop still sees the v2 beacon's protocol_version
-  assert.ok(!s.calls.some((c) => String(c.args[0]).includes('gpu-hub:workers')), 'registry untouched');
+  assert.strictEqual(hb.protocol_version, 3);
+  // v0.4.0: /v3/beacon owns the GPU registry (the v2 /beacon that wrote it is gone)
+  const reg = w.find((c) => c.op === 'hset' && c.args[0] === 'animastor:gpu-hub:workers');
+  assert.ok(reg, 'registry hset');
+  assert.strictEqual(reg.args[1], WORKER_ID, 'registry field = token worker_id, not the body id');
+  const entry = JSON.parse(reg.args[2]);
+  assert.strictEqual(entry.id, WORKER_ID);
+  assert.strictEqual(entry.type, 'audio');
+  assert.strictEqual(entry.gpu, 'RTX');
+  assert.strictEqual(entry.vram, '24GB');
+  assert.strictEqual(entry.protocol_version, 3);
+  assert.ok(typeof entry.last_seen === 'number');
 });
 
 test('/v3/beacon with backend down → 503, heartbeat still refreshed (hub-own liveness for the UI)', async () => {
   const b = backendStub(async () => { throw new Error('ECONNREFUSED'); });
   const s = setup({ fetchImpl: b.fetchImpl });
-  const r = await call(s.app, 'POST', '/v3/beacon', { body: { version: '2.4.0' } });
+  const r = await call(s.app, 'POST', '/v3/beacon', { body: { version: '3.0.0' } });
   assert.strictEqual(r.status, 503);
   assert.strictEqual(r.json.error, 'backend_unavailable');
-  const w = s.writes();
-  assert.strictEqual(w.length, 1);
-  assert.ok(w[0].args[0].startsWith('animastor:worker:heartbeat:audio:'));
-  assert.strictEqual(JSON.parse(w[0].args[1]).current_job_id, null);
+  const hbw = s.writes().filter((c) => c.args[0] === HB_KEY);
+  assert.strictEqual(hbw.length, 1);
+  assert.strictEqual(JSON.parse(hbw[0].args[1]).current_job_id, null);
 });
 
-// v2 (/beacon) and v3 (/v3/beacon) share the heartbeat key: the v2 tick must
-// not erase the v3-owned fields (reports/2026-11-06 §10).
-const HB_KEY = `animastor:worker:heartbeat:audio:${WORKER_ID}`;
+// ── protocol 2 removed (v0.4.0) ─────────────────────────────────────────
 
-test('v3 beacon → v2 beacon: protocol_version 3 and current_job_id survive the merge', async () => {
-  const b = backendStub(async () => jsonResponse(200, { cancel: [] }));
+const REMOVED_ROUTES = [
+  ['POST', '/task', { apiKey: HUB_KEY, auth: false, body: { protocol_version: 2, job_id: 'j' } }],
+  ['GET', '/task/next?worker=w&type=audio', {}],
+  ['POST', '/task/result', { body: { job_id: 'j', build_id: 'b', dispatch_id: 'd', protocol_version: 2, result_base64: 'x' } }],
+  ['POST', '/task/error', { body: { job_id: 'j', build_id: 'b', dispatch_id: 'd', protocol_version: 2, reason: 'x' } }],
+  ['POST', '/beacon', { body: { gpu: 'RTX', protocol_version: 2 } }],
+  ['DELETE', '/queue/clear?book_id=book-1', { apiKey: HUB_KEY, auth: false }],
+  ['DELETE', '/queue/clear', { apiKey: HUB_KEY, auth: false }],
+];
+
+test('removed protocol-2 routes → 404 (with and without credentials), zero Redis access, no backend call', async () => {
+  const b = backendStub(async () => jsonResponse(200, { ok: true }));
   const s = setup({ fetchImpl: b.fetchImpl });
-  assert.strictEqual((await call(s.app, 'POST', '/v3/beacon', { body: { version: '2.4.0', current_job_id: 'job-x' } })).status, 200);
-  const r = await call(s.app, 'POST', '/beacon', { body: { gpu: 'RTX', vram: '24GB', version: '2.4.0', protocol_version: PROTOCOL_VERSION } });
-  assert.strictEqual(r.status, 200);
-  const w = s.writes().filter((c) => c.args[0] === HB_KEY);
-  assert.strictEqual(w.length, 2, 'one v3 write + one v2 write');
-  assert.strictEqual(w[1].op, 'set');
-  assert.strictEqual(w[1].args[0], HB_KEY);
-  assert.deepStrictEqual(w[1].args.slice(2), ['EX', 30], 'TTL unchanged');
-  const hb = JSON.parse(s.kv.get(HB_KEY));
-  assert.strictEqual(hb.protocol_version, 3, 'v3 protocol tag kept');
-  assert.strictEqual(hb.current_job_id, 'job-x', 'v3 current job kept');
-  assert.strictEqual(hb.worker_id, WORKER_ID);
-  assert.strictEqual(hb.mode, 'private');
-  assert.strictEqual(hb.version, '2.4.0');
-  assert.ok(typeof hb.ts === 'number');
-});
-
-test('v2 beacon alone (old worker) → heartbeat exactly as before', async () => {
-  const s = setup();
-  const r = await call(s.app, 'POST', '/beacon', { body: { gpu: 'V100', vram: '16 GB', version: '2.3.0', protocol_version: PROTOCOL_VERSION } });
-  assert.strictEqual(r.status, 200);
-  const w = s.writes().filter((c) => c.args[0] === HB_KEY);
-  assert.strictEqual(w.length, 1);
-  assert.deepStrictEqual(w[0].args.slice(2), ['EX', 30]);
-  const hb = JSON.parse(s.kv.get(HB_KEY));
-  assert.strictEqual(hb.protocol_version, PROTOCOL_VERSION);
-  assert.ok(!('current_job_id' in hb), 'no current job on a pure v2 heartbeat');
-  assert.strictEqual(hb.worker_id, WORKER_ID);
-  assert.strictEqual(hb.workspace_id, 'ws-1');
-});
-
-test('a v3 record older than the 30 s TTL does not block the v2 write', async () => {
-  const s = setup();
-  await s.redis.set(HB_KEY, JSON.stringify({ type: 'audio', worker_id: WORKER_ID, ts: Date.now() - 31000, protocol_version: 3, current_job_id: 'stale-job' }), 'EX', 30);
-  s.calls.length = 0;
-  const r = await call(s.app, 'POST', '/beacon', { body: { gpu: 'V100', version: '2.3.0', protocol_version: PROTOCOL_VERSION } });
-  assert.strictEqual(r.status, 200);
-  const hb = JSON.parse(s.kv.get(HB_KEY));
-  assert.strictEqual(hb.protocol_version, PROTOCOL_VERSION);
-  assert.ok(!('current_job_id' in hb), 'stale v3 job is not carried over');
-});
-
-test('DELETE /queue/clear without parameters → 400 scope_required, zero Redis calls', async () => {
-  const s = setup();
-  for (const q of ['', '?book_id=', '?book_id=&dispatch_id=&workspace_id=']) {
-    const r = await call(s.app, 'DELETE', `/queue/clear${q}`, { auth: false, apiKey: HUB_KEY });
-    assert.strictEqual(r.status, 400, `"${q}" → ${r.status}`);
-    assert.strictEqual(r.json.error, 'scope_required');
+  for (const [method, p, opts] of REMOVED_ROUTES) {
+    for (const auth of [true, false]) {
+      const r = await call(s.app, method, p, { ...opts, auth });
+      assert.strictEqual(r.status, 404, `${method} ${p} (auth=${auth}) → ${r.status}`);
+    }
   }
-  assert.deepStrictEqual(s.calls, [], 'no Redis access at all for a parameterless clear');
+  assert.deepStrictEqual(s.calls, [], `Redis touched: ${JSON.stringify(s.calls.map((c) => c.op + ' ' + c.args[0]))}`);
+  assert.strictEqual(b.posts.length, 0, 'nothing forwarded to the backend');
 });
 
-test('DELETE /queue/clear?book_id=… still works (scoped)', async () => {
+test('GET /health → {gpus} from the registry only (no queues / running)', async () => {
   const s = setup();
-  const r = await call(s.app, 'DELETE', '/queue/clear?book_id=book-1', { auth: false, apiKey: HUB_KEY });
+  await s.redis.hset('animastor:gpu-hub:workers', WORKER_ID, JSON.stringify({ id: WORKER_ID, last_seen: Date.now() }));
+  s.calls.length = 0;
+  const r = await call(s.app, 'GET', '/health', { auth: false });
   assert.strictEqual(r.status, 200);
-  assert.strictEqual(r.json.ok, true);
-  assert.strictEqual(r.json.scope.book_id, 'book-1');
+  assert.deepStrictEqual(r.json, { gpus: 1 }, 'registry size, no queues / workspace_queues / running');
+  assert.deepStrictEqual(s.calls.map((c) => c.op), ['hgetall'], 'one registry read, nothing else');
 });
 
-test('the full-clear code path is gone from the source', async () => {
-  const src = require('fs').readFileSync(path.join(__dirname, '..', 'gpu-hub.js'), 'utf8');
-  assert.ok(!src.includes('All gpu-hub queues cleared'), 'full-clear answer still present');
-  assert.ok(!src.includes("redis.del('animastor:running')"), 'running wipe still present');
+test('registry prune: an entry older than GPU_TIMEOUT_MS is removed, a fresh one stays', async () => {
+  const s = setup({ config: { GPU_TIMEOUT_MS: 1000 } });
+  await s.redis.hset('animastor:gpu-hub:workers', 'old', JSON.stringify({ id: 'old', last_seen: Date.now() - 5000 }));
+  await s.redis.hset('animastor:gpu-hub:workers', 'new', JSON.stringify({ id: 'new', last_seen: Date.now() }));
+  s.calls.length = 0;
+  await s.app.__hub.pruneStaleGpus();
+  const dels = s.calls.filter((c) => c.op === 'hdel');
+  assert.deepStrictEqual(dels.map((c) => c.args), [['animastor:gpu-hub:workers', 'old']]);
+  assert.ok(await s.redis.hget('animastor:gpu-hub:workers', 'new'), 'fresh entry kept');
+});
+
+test('the source carries none of the protocol-2 Redis families / backend callbacks', async () => {
+  const src = require('fs').readFileSync(path.join(__dirname, '..', 'gpu-hub.js'), 'utf8')
+    .split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');   // code only, not the removal notes
+  for (const needle of ['animastor:queue:', 'animastor:processing', 'animastor:running', 'animastor:dead-letter',
+    'animastor:job:', 'animastor:result:', 'animastor:error:', 'stale-dispatch-signal', '/gpu/task/', "require('@animastor/contracts')"]) {
+    assert.ok(!src.includes(needle), `still in gpu-hub.js: ${needle}`);
+  }
 });
 
 (async () => {

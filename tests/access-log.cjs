@@ -6,7 +6,7 @@
  *  - one line per request: method, path WITHOUT query, status, token-derived
  *    worker_id, ms — never headers, bodies, tokens or the query string;
  *  - 401 / 409 / relay 503 are logged one by one;
- *  - idle traffic (empty /task/next and /v3/task/next, 2xx beacons, /health)
+ *  - idle traffic (empty /v3/task/next, 2xx beacons, /health)
  *    is folded into one summary line per interval.
  * Exit 0 = all passed.
  */
@@ -15,7 +15,7 @@ const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
 
-const { buildHubApp, WORKER_AUTH_MIRROR_KEY, PROTOCOL_VERSION } = require(path.join(__dirname, '..', 'gpu-hub.js'));
+const { buildHubApp, WORKER_AUTH_MIRROR_KEY } = require(path.join(__dirname, '..', 'gpu-hub.js'));
 
 const WORKER_ID = '11111111-2222-4333-8444-555555555555';
 const SECRET = Buffer.from('test-secret-not-real');
@@ -155,20 +155,26 @@ test('idle traffic: empty polls + beacons are NOT logged one by one; one summary
   assert.strictEqual(s.lines.length, 1, 'an empty interval prints nothing');
 });
 
-test('legacy /task/next {task:null} and /health are idle too (middleware unit)', async () => {
+test('an empty {task:null} poll and /health are idle (middleware unit); a busy answer is logged', async () => {
   const express = require(require.resolve('express', { paths: [path.join(__dirname, '..')] }));
   const { createAccessLog } = require(path.join(__dirname, '..', 'gpu-hub.js'));
   const lines = [];
   const al = createAccessLog({ log: (l) => lines.push(l) });
   const app = express();
   app.use(al.middleware);
-  app.get('/task/next', (req, res) => { res.locals.hubWorkerId = WORKER_ID; res.json({ task: null }); });
+  app.get('/v3/task/next', (req, res) => { res.locals.hubWorkerId = WORKER_ID; res.json({ task: null }); });
   app.get('/health', (req, res) => res.json({ ok: true }));
-  app.get('/task/next-busy', (req, res) => res.json({ task: { job_id: 'j' } }));
-  for (const p of ['/task/next?type=audio', '/task/next', '/health', '/task/next-busy']) await call(app, 'GET', p, { auth: false });
-  assert.deepStrictEqual(lines.map((l) => l.replace(/\d+ms$/, 'Nms')), ['[HTTP] GET /task/next-busy → 200 worker=- Nms']);
+  app.get('/v3/task/next-busy', (req, res) => res.json({ task: { job_id: 'j' } }));
+  for (const p of ['/v3/task/next?type=audio', '/v3/task/next', '/health', '/v3/task/next-busy']) await call(app, 'GET', p, { auth: false });
+  assert.deepStrictEqual(lines.map((l) => l.replace(/\d+ms$/, 'Nms')), ['[HTTP] GET /v3/task/next-busy → 200 worker=- Nms']);
   al.flush();
-  assert.match(lines[1], /GET \/health 200 ×1, GET \/task\/next empty ×2 \(workers 1\)$/);
+  assert.match(lines[1], /GET \/health 200 ×1, GET \/v3\/task\/next empty ×2 \(workers 1\)$/);
+});
+
+test('a removed protocol-2 route (POST /beacon → 404) is logged one by one, never folded as idle', async () => {
+  const s = setup();
+  await call(s.app, 'POST', '/beacon', { body: { protocol_version: 2 } });
+  assert.ok(s.lines.some((l) => /^\[HTTP\] POST \/beacon → 404 worker=- \d+ms$/.test(l)), JSON.stringify(s.lines));
 });
 
 test('createAccessLog is exported and the summary interval is 60 s', async () => {

@@ -1,7 +1,7 @@
 {
   "name": "@animastor/gpu-hub",
   "version": "0.1.0",
-  "description": "Animastor GPU Hub — standalone HTTP orchestration boundary between the backend and GPU workers. Job queue (Redis), task dispatch/result callbacks, worker onboarding artifacts. Job Protocol v2 is consumed from the canonical @animastor/contracts package.",
+  "description": "Animastor GPU Hub — standalone HTTP relay between GPU workers (protocol 3: /v3/task/next, /v3/beacon, /v3/logs) and the backend gen core, plus worker onboarding artifacts. Stateless for tasks: no queues, no result copies (Job Protocol v2 removed in v0.4.0).",
   "main": "server.js",
   "license": "MIT",
   "engines": {
@@ -29,7 +29,6 @@
     "test": "node tests/run-all.cjs"
   },
   "dependencies": {
-    "@animastor/contracts": "^0.1.0",
     "cors": "^2.8.5",
     "express": "^4.19.2",
     "ioredis": "^5.10.0"
