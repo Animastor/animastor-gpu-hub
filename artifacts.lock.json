@@ -10,7 +10,7 @@
     "backend": {
       "repository": "Animastor/animastor-backend",
       "url": "https://github.com/Animastor/animastor-backend",
-      "commit": "8fa591b7644b5fe2399e328995130ecdf6694310"
+      "commit": "b87d254fc8708e440bef1309c9a04bf7ad08d95d"
     }
   },
   "artifacts": {
@@ -32,8 +32,8 @@
       "source": "backend",
       "path": "packages/animastor-installer/src/installer",
       "files": 40,
-      "sha256_tree": "25fc3079f443b46e26e55597eb1109bcfa689ffd00c962671110f7d12bff8a1a",
-      "version": "0.2.13"
+      "sha256_tree": "31f30b8e74b2b366bd87db5f2643bbae199f49742823df42924d945c55b9008b",
+      "version": "0.2.14"
     },
     "install-manifests": {
       "source": "backend",
