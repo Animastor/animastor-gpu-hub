@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed (IMAGE_REFERENCES stage 0 — artifacts repin, branch pins, not for release)
+
+- `artifacts.lock.json`:
+  - worker `30fa9db` (branch `feat/image-refs-stage0`: new node `comfyui-nodes/animastor-image-ref`,
+    bundle unchanged 3.0.1);
+  - backend `547f105` (branch `feat/image-refs-stage0`).
+- `install-manifests`: 3 → 4 files (`image/qwen-image-edit.json`, `status: internal`,
+  sha256_tree `5d8c42de…4433`); worker-bundle, workflows and installer-src digests unchanged.
+- Both pins point at feature branches. They must be redone to the main merge commits
+  (`--write-lock`) before any release tag. animastor-docs `architecture/IMAGE_REFERENCES.md` §9;
+  report `reports/2026-12-11/image-refs-stage0-prep.md`.
+
 ### Removed (v0.4.0 — Job Protocol v2; ORCHESTRATION_V2 §12, legacy removal step 6) — BREAKING
 
 The next release tag must be **v0.4.0** (removed endpoints; 0.x → minor bump).
