@@ -5,12 +5,12 @@
     "worker": {
       "repository": "Animastor/animastor-worker",
       "url": "https://github.com/Animastor/animastor-worker",
-      "commit": "30fa9dbe946de5da29c98c91b97408031d70117c"
+      "commit": "6f8f118c9ec8d1c8f0e726cba313151648924cda"
     },
     "backend": {
       "repository": "Animastor/animastor-backend",
       "url": "https://github.com/Animastor/animastor-backend",
-      "commit": "547f10557ef32fc9828b97991c8abe0329339a34"
+      "commit": "665687add416513411e1c049ae2e81708d975071"
     }
   },
   "artifacts": {
@@ -39,7 +39,7 @@
       "source": "backend",
       "path": "packages/animastor-installer/ai/install-manifests",
       "files": 4,
-      "sha256_tree": "5d8c42de9269cd14c6decea873b95013be2a370aeff036c1206db2f294734433",
+      "sha256_tree": "36df0d217fd635f95764b3df607edb5955edfacd3a1d7e7135976eca5234a588",
       "version": null
     }
   }

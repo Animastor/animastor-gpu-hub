@@ -2,17 +2,20 @@
 
 ## Unreleased
 
-### Changed (IMAGE_REFERENCES stage 0 — artifacts repin, branch pins, not for release)
+### Changed (IMAGE_REFERENCES stage 0 — artifacts repin to main)
 
 - `artifacts.lock.json`:
-  - worker `30fa9db` (branch `feat/image-refs-stage0`: new node `comfyui-nodes/animastor-image-ref`,
-    bundle unchanged 3.0.1);
-  - backend `547f105` (branch `feat/image-refs-stage0`).
-- `install-manifests`: 3 → 4 files (`image/qwen-image-edit.json`, `status: internal`,
-  sha256_tree `5d8c42de…4433`); worker-bundle, workflows and installer-src digests unchanged.
-- Both pins point at feature branches. They must be redone to the main merge commits
-  (`--write-lock`) before any release tag. animastor-docs `architecture/IMAGE_REFERENCES.md` §9;
-  report `reports/2026-12-11/image-refs-stage0-prep.md`.
+  - worker `6f8f118` (main; node `comfyui-nodes/animastor-image-ref` 0.2.0 — portrait check by
+    code, YuNet; bundle unchanged 3.0.1);
+  - backend `665687a` (main; installer manifests).
+- `install-manifests`: 3 → 4 files, sha256_tree `36df0d21…a588`:
+  - new `image/qwen-image-edit.json` r2 (`status: internal`, hidden from the setup UI): Edit-2511,
+    Lightning LoRA, mmproj, UNet 2512 for portraits, YuNet face model, node `animastor-image-ref`;
+  - `image/qwen-image.json` r 2026.12.11-r1: text encoder from `Mungert/Qwen2.5-VL-7B-Instruct-GGUF`
+    q8_0 rev `836d917` (8098525088 B, sha256 `0e7c41be…`) — the file the image nodes run.
+- worker-bundle, workflows and installer-src digests unchanged. Not deployed: the hub rollout and
+  the node install are a separate step with the owner. animastor-docs
+  `architecture/IMAGE_REFERENCES.md` §8, §9.1; report `reports/2026-12-11/image-refs-stage0-final.md`.
 
 ### Removed (v0.4.0 — Job Protocol v2; ORCHESTRATION_V2 §12, legacy removal step 6) — BREAKING
 
