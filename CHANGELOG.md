@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Changed (v0.4.7 — IMAGE_REFERENCES stage 1: hero look portraits; artifacts repin to main)
+
+- `artifacts.lock.json`: backend `665687a` → `8cdd50ff` (main; merge `3e8ffb12` + approve commit), worker
+  `6f8f118` unchanged (node `comfyui-nodes/animastor-image-ref` 0.2.0; bundle 3.0.1).
+- `workflows`: 11 → 12 files, sha256_tree `eddf7f69…08eb` — new `img-qwen-image-portrait.json` (Qwen-Image 2512
+  txt2img + `SaveImageAnimastorReference`; connector `conn-image-reference` stays in the backend).
+- `install-manifests`: sha256_tree `9c1063f9…aba9f` — `image/qwen-image-edit` r2 → **r4** (Turbo LoRA for the
+  portrait; workflow renamed `img-qwen-edit-portrait` → `img-qwen-image-portrait`), still `status: internal`
+  (not in the setup UI and not embeddable in `/installer?profile=`; installed with
+  `ANIMASTOR_PROFILE=image/qwen-image,image/qwen-image-edit`).
+- worker-bundle and installer-src (0.2.17) digests unchanged. The first release with the stage-0 repin below.
+  animastor-docs `architecture/IMAGE_REFERENCES.md` §9.4; report
+  `reports/2026-12-11/image-refs-stage1-release.md`.
+
 ### Changed (IMAGE_REFERENCES stage 0 — artifacts repin to main)
 
 - `artifacts.lock.json`:
