@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed (v0.4.10 — installer 0.2.18)
+
+- `artifacts.lock.json`: backend `47511f76` → `3f3f079b` (main), worker `6f8f118` unchanged.
+- `installer-src`: 0.2.17 → **0.2.18**, 41 files, sha256_tree `6d24ef41…` → `1fa8d3a6…`: a running worker is no longer listed as
+  Missing with two profiles of one type; a `curl | bash` install records the sha256 of its bundle. npm `@animastor/installer@0.2.18`.
+- worker-bundle (3.0.1), workflows and install-manifests (`046ce923…`) digests unchanged.
+- The installer relies on the bootstrap script leaving the verified archive as `animastor-installer.tar.gz` next to the unpacked
+  `animastor-installer/` — keep that name and place.
+- **v0.4.9 is v0.4.8**: it was built from `1a507c7`, before this lock (same digest `be1ef592…`). Not deployed separately.
+  Report `reports/2026-12-17/installer-0218.md`.
+
 ### Changed (v0.4.8 — image manifests pinned to Hugging Face commits)
 
 - `artifacts.lock.json`: backend `8cdd50ff` → `47511f76` (main), worker `6f8f118` unchanged.
