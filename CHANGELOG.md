@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed (IMAGE_REFERENCES stage 2 — artifacts repin, PREPARED on branch `feat/image-refs-stage2`, not released)
+
+- `artifacts.lock.json`: backend → `6f1026b0`, worker → `78e9d35` (branch `feat/image-refs-stage2` of each repo). Before the
+  release: merge both, run `--write-lock` again on main, bump the hub version.
+- `workflows`: 12 → 15 files — `img-qwen-edit-quality`, `img-qwen-edit-draft`, `img-qwen-edit-outfit`.
+- `install-manifests`: `image/qwen-image-edit` r4 → **r5** (SFace model, Apache-2.0; the edit workflows; node
+  `animastor-image-ref` 0.3.0), still `status: internal`. `installer-src` 0.2.17 → 0.2.18.
+
 ### Changed (v0.4.7 — IMAGE_REFERENCES stage 1: hero look portraits; artifacts repin to main)
 
 - `artifacts.lock.json`: backend `665687a` → `8cdd50ff` (main; merge `3e8ffb12` + approve commit), worker
