@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed (v0.4.8 — image manifests pinned to Hugging Face commits)
+
+- `artifacts.lock.json`: backend `8cdd50ff` → `47511f76` (main), worker `6f8f118` unchanged.
+- `install-manifests`: 4 files, sha256_tree `9c1063f9…` → `046ce923…`: `image/qwen-image` **2026.12.17-r1**,
+  `image/qwen-image-edit` **2026.12.17-r5**. Every model `revision` is a commit instead of `main`:
+  `qwen-image-2512-Q4_K_M.gguf` was replaced upstream on 2026-10-29, so a clean install would fail the sha256.
+- worker-bundle (3.0.1), workflows (12 files) and installer-src (0.2.17) digests unchanged; no npm release.
+  animastor-docs `04-planning/INSTALLER_ARCHITECTURE.md`, Download Safety; report
+  `reports/2026-12-17/installer-image-release.md`.
+
 ### Changed (v0.4.7 — IMAGE_REFERENCES stage 1: hero look portraits; artifacts repin to main)
 
 - `artifacts.lock.json`: backend `665687a` → `8cdd50ff` (main; merge `3e8ffb12` + approve commit), worker
