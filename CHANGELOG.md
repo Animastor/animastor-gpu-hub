@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed (v0.4.11 — IMAGE_REFERENCES stage 2; installer 0.2.20)
+
+- `artifacts.lock.json`: backend `3f3f079b` → `c6fd3846` (main), worker `6f8f118` → `375276e` (main; only the node
+  `comfyui-nodes/animastor-image-ref` 0.3.1 changed).
+- `workflows`: 12 → 15 files, sha256_tree `eddf7f69…` → `d3b33a1f…`: `img-qwen-edit-quality`, `img-qwen-edit-draft`,
+  `img-qwen-edit-outfit`.
+- `install-manifests`: `046ce923…` → `5682ac49…`: `image/qwen-image-edit` r5 → **r7** (SFace model, Apache-2.0; the edit
+  workflows; node `animastor-image-ref` 0.3.1 at worker `c1a30d6`), still `status: internal`. `image/qwen-image` r1 unchanged.
+- `installer-src`: 0.2.18 → **0.2.20**, 41 files, `1fa8d3a6…` → `98c56471…`.
+- worker-bundle (3.0.1) digest unchanged. Report `reports/2026-12-17/image-refs-stage2-release.md`.
+
 ### Changed (v0.4.10 — installer 0.2.18)
 
 - `artifacts.lock.json`: backend `47511f76` → `3f3f079b` (main), worker `6f8f118` unchanged.

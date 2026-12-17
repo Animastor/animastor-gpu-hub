@@ -5,12 +5,12 @@
     "worker": {
       "repository": "Animastor/animastor-worker",
       "url": "https://github.com/Animastor/animastor-worker",
-      "commit": "6f8f118c9ec8d1c8f0e726cba313151648924cda"
+      "commit": "375276e1d041f2344c18f5a3e653c4c9c45b266b"
     },
     "backend": {
       "repository": "Animastor/animastor-backend",
       "url": "https://github.com/Animastor/animastor-backend",
-      "commit": "3f3f079b69607d8e64bed226f61fec1fcc6eadd7"
+      "commit": "c6fd384616e5b3e8025d8cc68aec30a0e4c5aec3"
     }
   },
   "artifacts": {
@@ -24,22 +24,22 @@
     "workflows": {
       "source": "backend",
       "path": "backend/ai/workflows",
-      "files": 12,
-      "sha256_tree": "eddf7f6995b0291956ffe7b6a92779b3ad166a41802830fba3a7778e2fca08eb",
+      "files": 15,
+      "sha256_tree": "d3b33a1fde33b8d8c9dc3b574d3b3a4dae23d2874ef12ac3aef36baf6d204aa3",
       "version": null
     },
     "installer-src": {
       "source": "backend",
       "path": "packages/animastor-installer/src/installer",
       "files": 41,
-      "sha256_tree": "1fa8d3a6508c7e64c1eba210f0addc923e4e5cf026a0fd162dddee5f7fe789fc",
-      "version": "0.2.18"
+      "sha256_tree": "98c56471b31cd73add7689409931ec768677121412cd5f4cfa49d48c6c577e4f",
+      "version": "0.2.20"
     },
     "install-manifests": {
       "source": "backend",
       "path": "packages/animastor-installer/ai/install-manifests",
       "files": 4,
-      "sha256_tree": "046ce92377ef8258476328bced071659e83a45bb41f77267d014472adab6b01b",
+      "sha256_tree": "5682ac49e5cd31ae30746d5f55e1c2e6f56c1c4258f902fea4531cae32a49837",
       "version": null
     }
   }
