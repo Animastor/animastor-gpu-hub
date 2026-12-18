@@ -1088,6 +1088,24 @@ function buildHubApp({ redis, config = {}, fetchImpl, intervals = true } = {}) {
     return res.status(503).json({ error: "backend_unavailable", message: `backend ${what} relay failed: ${reason}` });
   }
 
+  // v0.4.12 (IMAGE_REFERENCES §8.1): the worker's ready install profiles
+  // (worker 3.1.0) ride the claim and the beacon to the backend, which hands a
+  // job that needs a profile (image/qwen-image-edit) only to a worker that has
+  // it. Only "<own type>/<name>", at most 16; anything else is dropped. No list
+  // from the worker (older bundle) → the field is not sent at all.
+  const PROFILE_RE = /^[a-z]+\/[a-z0-9][a-z0-9.-]{0,63}$/;
+  function workerProfiles(raw, workerType) {
+    if (raw === undefined || raw === null) return undefined;
+    const list = Array.isArray(raw) ? raw : String(raw).split(",");
+    const out = [];
+    for (const v of list) {
+      const p = typeof v === "string" ? v.trim() : "";
+      if (PROFILE_RE.test(p) && p.startsWith(`${workerType}/`) && !out.includes(p)) out.push(p);
+      if (out.length >= 16) break;
+    }
+    return out.sort();
+  }
+
   app.get("/v3/task/next", async (req, res) => {
     const auth = await requireWorkerCredential(redis, req, res);
     if (!auth) return;
@@ -1098,7 +1116,10 @@ function buildHubApp({ redis, config = {}, fetchImpl, intervals = true } = {}) {
     }
     let out;
     try {
-      out = await relayToBackend("/internal/gen/claim", { worker_id: auth.worker_id, worker_type: auth.worker_type });
+      const profiles = workerProfiles(req.query.profiles, auth.worker_type);
+      out = await relayToBackend("/internal/gen/claim", {
+        worker_id: auth.worker_id, worker_type: auth.worker_type, ...(profiles ? { profiles } : {}),
+      });
     } catch (err) {
       return relayFailed(res, err, "claim");
     }
@@ -1110,6 +1131,7 @@ function buildHubApp({ redis, config = {}, fetchImpl, intervals = true } = {}) {
     if (!auth) return;
     if (v3Unavailable(res)) return;
     const { gpu, vram, version, image_tag } = req.body || {};
+    const profiles = workerProfiles((req.body || {}).profiles, auth.worker_type);
     const currentJobId = typeof (req.body || {}).current_job_id === "string" && req.body.current_job_id ? req.body.current_job_id : null;
     // GPU registry (/health): registry identity is server-derived; gpu/vram are labels.
     await setGpuInRedis(auth.worker_id, {
@@ -1121,6 +1143,7 @@ function buildHubApp({ redis, config = {}, fetchImpl, intervals = true } = {}) {
       image_tag: image_tag || null,
       protocol_version: 3,
       workspace_id: auth.workspace_id || null,
+      ...(profiles ? { profiles } : {}),
       last_seen: Date.now(),
     });
     // The hub's own heartbeat (UI status, worker counts).
@@ -1142,7 +1165,9 @@ function buildHubApp({ redis, config = {}, fetchImpl, intervals = true } = {}) {
     } catch (_) {}
     let out;
     try {
-      out = await relayToBackend("/internal/gen/beacon", { worker_id: auth.worker_id, current_job_id: currentJobId });
+      out = await relayToBackend("/internal/gen/beacon", {
+        worker_id: auth.worker_id, current_job_id: currentJobId, ...(profiles ? { profiles } : {}),
+      });
     } catch (err) {
       return relayFailed(res, err, "beacon");
     }

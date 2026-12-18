@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added (v0.4.12 — worker profiles relay; IMAGE_REFERENCES §8.1, branch `feat/image-refs-auto`)
+
+- `GET /v3/task/next?profiles=a,b` and `POST /v3/beacon {profiles: [...]}` (worker bundle 3.1.0): the hub passes the
+  list to `/internal/gen/claim` and `/internal/gen/beacon` as `profiles`, and keeps it in the GPU registry entry (`/health`).
+  Only `<own worker type>/<name>`, at most 16, sorted and deduped; other values are dropped. A worker that sends no list
+  (bundle < 3.1.0) → the field is not sent at all.
+- Still stateless for tasks. `artifacts.lock.json` is not changed here: the worker pin moves to the commit with bundle
+  3.1.0 after the worker branch is merged (release order — `reports/2026-12-18/image-refs-auto.md`).
+
 ### Changed (v0.4.11 — IMAGE_REFERENCES stage 2; installer 0.2.20)
 
 - `artifacts.lock.json`: backend `3f3f079b` → `c6fd3846` (main), worker `6f8f118` → `375276e` (main; only the node
