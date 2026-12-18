@@ -8,8 +8,11 @@
   list to `/internal/gen/claim` and `/internal/gen/beacon` as `profiles`, and keeps it in the GPU registry entry (`/health`).
   Only `<own worker type>/<name>`, at most 16, sorted and deduped; other values are dropped. A worker that sends no list
   (bundle < 3.1.0) → the field is not sent at all.
-- Still stateless for tasks. `artifacts.lock.json` is not changed here: the worker pin moves to the commit with bundle
-  3.1.0 after the worker branch is merged (release order — `reports/2026-12-18/image-refs-auto.md`).
+- Still stateless for tasks.
+- `artifacts.lock.json`: worker `375276e` → `10e3270` (main, merge of `feat/image-refs-auto`); worker-bundle 3.0.1 → **3.1.0**,
+  sha256_tree `c3b29f33…` → `9233f6d7…`, 8 files. Backend pin `c6fd3846`, workflows, installer-src 0.2.20 and
+  install-manifests unchanged. The installer bundle carries the new worker bundle → nodes on installer 0.2.20 adopt it by
+  the `installer-content` self-update (report `reports/2026-12-18/image-refs-auto.md` §8).
 
 ### Changed (v0.4.11 — IMAGE_REFERENCES stage 2; installer 0.2.20)
 
