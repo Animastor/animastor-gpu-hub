@@ -5,7 +5,7 @@
     "worker": {
       "repository": "Animastor/animastor-worker",
       "url": "https://github.com/Animastor/animastor-worker",
-      "commit": "375276e1d041f2344c18f5a3e653c4c9c45b266b"
+      "commit": "10e32700be8fc5bba777b91dc6f0d86d4446839f"
     },
     "backend": {
       "repository": "Animastor/animastor-backend",
@@ -18,8 +18,8 @@
       "source": "worker",
       "path": "packages/animastor-worker/worker",
       "files": 8,
-      "sha256_tree": "c3b29f33e2d0585c640a8d4aac5dd9851e200d8a1ae9306c7106d40745e5caa3",
-      "version": "3.0.1"
+      "sha256_tree": "9233f6d7f33aa9bfa6d499b95c473e413bbdeb76252625168f6c6ae50856359c",
+      "version": "3.1.0"
     },
     "workflows": {
       "source": "backend",

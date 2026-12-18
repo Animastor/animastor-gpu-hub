@@ -317,6 +317,36 @@ test('registry prune: an entry older than GPU_TIMEOUT_MS is removed, a fresh one
   assert.ok(await s.redis.hget('animastor:gpu-hub:workers', 'new'), 'fresh entry kept');
 });
 
+// v0.4.12 (IMAGE_REFERENCES §8.1): ready profiles of worker 3.1.0 → backend
+test('/v3/task/next?profiles= → claim {profiles}: own type only, valid names, sorted, deduped', async () => {
+  const b = backendStub(async () => jsonResponse(200, { task: null }));
+  const s = setup({ fetchImpl: b.fetchImpl });
+  const q = encodeURIComponent('audio/qwen-tts,image/qwen-image-edit,audio/BAD NAME,audio/a-voice,audio/qwen-tts');
+  const r = await call(s.app, 'GET', `/v3/task/next?type=audio&profiles=${q}`);
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(b.posts[0].body, { worker_id: WORKER_ID, worker_type: 'audio', profiles: ['audio/a-voice', 'audio/qwen-tts'] });
+});
+
+test('/v3/task/next without profiles= (worker < 3.1.0) → claim body has no profiles field', async () => {
+  const b = backendStub(async () => jsonResponse(200, { task: null }));
+  const s = setup({ fetchImpl: b.fetchImpl });
+  await call(s.app, 'GET', '/v3/task/next?type=audio');
+  assert.ok(!('profiles' in b.posts[0].body));
+});
+
+test('/v3/beacon {profiles: [...]} → backend beacon {profiles} + GPU registry; [] stays [] (worker without a list)', async () => {
+  const b = backendStub(async () => jsonResponse(200, { cancel: [] }));
+  const s = setup({ fetchImpl: b.fetchImpl });
+  await call(s.app, 'POST', '/v3/beacon', { body: { version: '3.1.0', current_job_id: null, profiles: ['audio/qwen-tts', 'image/x', 42] } });
+  assert.deepStrictEqual(b.posts[0].body, { worker_id: WORKER_ID, current_job_id: null, profiles: ['audio/qwen-tts'] });
+  const reg = s.writes().find((c) => c.args[0] === 'animastor:gpu-hub:workers');
+  assert.ok(reg && String(reg.args.slice(1).join(' ')).includes('audio/qwen-tts'), `registry: ${JSON.stringify(reg)}`);
+  await call(s.app, 'POST', '/v3/beacon', { body: { version: '3.1.0', profiles: [] } });
+  assert.deepStrictEqual(b.posts[1].body.profiles, []);
+  await call(s.app, 'POST', '/v3/beacon', { body: { version: '3.0.1' } });
+  assert.ok(!('profiles' in b.posts[2].body), 'an older worker sends no field and the hub adds none');
+});
+
 test('the source carries none of the protocol-2 Redis families / backend callbacks', async () => {
   const src = require('fs').readFileSync(path.join(__dirname, '..', 'gpu-hub.js'), 'utf8')
     .split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');   // code only, not the removal notes
